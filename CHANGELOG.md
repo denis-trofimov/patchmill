@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.5.0](https://github.com/rochecompaan/patchmill/compare/v1.4.0...v1.5.0) (2026-12-16)
+
+
+### Features
+
+* **control-plane:** add assignments and the patchmill run runner loop ([#524](https://github.com/rochecompaan/patchmill/issues/524)) ([0f11a56](https://github.com/rochecompaan/patchmill/commit/0f11a56d414c23318294dfd3ca516c9c708d8dbb))
+* **ledger:** add the Event ledger interface and the clone-local backend ([#519](https://github.com/rochecompaan/patchmill/issues/519)) ([1fd5e2e](https://github.com/rochecompaan/patchmill/commit/1fd5e2e34d20fd4fcd031ea04eb4b77df5547311))
+* **usage:** record Pi usage in the Event ledger ([#531](https://github.com/rochecompaan/patchmill/issues/531)) ([579ff68](https://github.com/rochecompaan/patchmill/commit/579ff68bd60407cd6b00823ca3666aeeba6a988d))
+* **web:** serve the board at a public origin behind a TLS proxy ([#532](https://github.com/rochecompaan/patchmill/issues/532)) ([f801c19](https://github.com/rochecompaan/patchmill/commit/f801c198d92d0712b4e0488d660c4f5892fa4e3a))
+
+
+### Bug Fixes
+
+* **console:** show the Guidance wait to the Console agent ([#525](https://github.com/rochecompaan/patchmill/issues/525)) ([b00946f](https://github.com/rochecompaan/patchmill/commit/b00946fc17d35a5da2de2f076f53a72e6a26c5f0))
+* **git:** ignore the Nix result symlink ([#517](https://github.com/rochecompaan/patchmill/issues/517)) ([a6167b5](https://github.com/rochecompaan/patchmill/commit/a6167b5cd8697d4ee5b2ecddfc24002b7d5cd183))
+* **ledger:** let clone-local appends wait for the write lock ([#540](https://github.com/rochecompaan/patchmill/issues/540)) ([5ec04de](https://github.com/rochecompaan/patchmill/commit/5ec04de45ad8983891a7dfc73fac3d3b0b4b434c))
+* **scripts:** scope Superpowers notice check to wrappers section ([9403b30](https://github.com/rochecompaan/patchmill/commit/9403b30c26e3f45ac17a30986387d5c883a7e34f))
+* **skills:** use the configured reviewer model in reviewer dispatches ([#518](https://github.com/rochecompaan/patchmill/issues/518)) ([e6ba10b](https://github.com/rochecompaan/patchmill/commit/e6ba10b0286b2cacf4bc0fac4aa8044fcc5f484a))
+
 ## [1.4.0](https://github.com/rochecompaan/patchmill/compare/v1.3.0...v1.4.0) (2026-12-08)
 
 
