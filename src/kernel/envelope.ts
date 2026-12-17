@@ -47,6 +47,8 @@ export type RunEnvelopeInput = {
   specExplainerLabel?: string;
   /** The Setup hook result; absent when no hook is configured. */
   worktreeSetup?: WorktreeSetup;
+  /** The exact list of local validation commands, when the repo config sets them. */
+  validation?: string[];
 };
 export type TriageEnvelopeInput = {
   repository: Repository;
@@ -144,6 +146,11 @@ function worktreeSetupFact(setup: WorktreeSetup | undefined): string {
     : `\n- Worktree setup: ${command} failed in this worktree (${setup.reason}). Log: ${setup.logPath}. Before you run checks, find the cause, fix it, and run ${command} in this worktree again until it succeeds. ${avoid} Commit a fix only when it belongs to this issue. Otherwise, give the cause and your fix in your result summary.`;
 }
 
+function validationFact(commands: string[] | undefined): string {
+  if (!commands || commands.length === 0) return "";
+  return `\n- Validation commands: run ${commands.map((command) => `\`${command}\``).join(", ")} before you finish.`;
+}
+
 function stallFact(stall: RunEnvelopeInput["stallStop"]): string {
   if (!stall) return "";
   const count =
@@ -230,7 +237,8 @@ export function renderRunEnvelope(input: RunEnvelopeInput): string {
       (input.previousStalls?.length
         ? `\n${previousStallsFact(input.previousStalls)}`
         : "") +
-      worktreeSetupFact(input.worktreeSetup),
+      worktreeSetupFact(input.worktreeSetup) +
+      validationFact(input.validation),
     issue: renderIssue(input.issue, input.trusted),
   });
 }

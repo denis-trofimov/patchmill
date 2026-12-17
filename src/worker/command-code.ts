@@ -6,6 +6,7 @@ import readline from "node:readline";
 import type { PatchmillConfig } from "../config/config.ts";
 import { hasResultBlock, RESULT_REMINDER } from "../kernel/result.ts";
 import { signalGroup } from "../process/process-group.ts";
+import { isObject } from "./json.ts";
 import type {
   AgentWorker,
   TokenUsage,
@@ -30,11 +31,39 @@ const EXIT_CODE_FAILURES: Record<number, string> = {
   11: "upgrade-required",
   130: "interrupted",
 };
+const TRANSIENT_FAILURES = new Set(["network", "api-server", "no-response"]);
+const MAX_TRANSIENT_RETRIES = 3;
 
-type JsonObject = Record<string, unknown>;
+class ProcessExitError extends Error {
+  readonly exitCode: number | null;
+  readonly signal: NodeJS.Signals | null;
+  constructor(code: number | null, signal: NodeJS.Signals | null) {
+    super(
+      `Command Code exited before completing the session (code ${code ?? "none"}${signal ? `, signal ${signal}` : ""}).`,
+    );
+    this.name = "ProcessExitError";
+    this.exitCode = code;
+    this.signal = signal;
+  }
+}
 
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function retryDelayMs(retry: number): number {
+  return 500 * 2 ** (retry - 1);
+}
+
+function isTransientFailure(result: {
+  failureClass?: string;
+  exitCode: number | null;
+}): boolean {
+  return (
+    (result.failureClass !== undefined &&
+      TRANSIENT_FAILURES.has(result.failureClass)) ||
+    (result.exitCode !== null &&
+      (result.exitCode === 6 || result.exitCode === 7 || result.exitCode === 9))
+  );
 }
 
 function chunkText(content: unknown): string {
@@ -113,7 +142,6 @@ function childEnv(
     ...(request.env ?? {}),
   };
   delete env.PI_CODING_AGENT_DIR;
-  if (env.CMD_FACTORY_HOME) env.HOME = env.CMD_FACTORY_HOME;
   if (config.factory.skillsRoot !== null)
     env.CMD_FACTORY_SKILLS = config.factory.skillsRoot;
   if (config.factory.policyMod !== null)
@@ -178,6 +206,8 @@ type EvidenceRecord = {
   sessionUsage: TokenUsage | null;
   costUsd: number | null;
   costSource: "acp-usage-update" | null;
+  contextUsed: number | null;
+  contextSize: number | null;
   durationMs: number;
   transcriptPath: string;
   acpLogPath: string | null;
@@ -224,6 +254,8 @@ function baseEvidence(
     sessionUsage: null,
     costUsd: null,
     costSource: null,
+    contextUsed: null,
+    contextSize: null,
     durationMs: 0,
     transcriptPath,
     acpLogPath,
@@ -254,9 +286,16 @@ export class CommandCodeWorker implements AgentWorker {
   }
 
   run(request: WorkerRequest): Promise<WorkerResult> {
-    return this.config.factory.transport === "print"
-      ? runPrint(this.config, this.repoRoot, request)
-      : runAcp(this.config, this.repoRoot, request);
+    if (this.config.factory.transport === "print") {
+      if (request.phase === "planning" || request.phase === "implementation")
+        return Promise.reject(
+          new Error(
+            "The Command Code print transport is not supported for planning or implementation; use the acp transport.",
+          ),
+        );
+      return runPrint(this.config, this.repoRoot, request);
+    }
+    return runAcp(this.config, this.repoRoot, request);
   }
 }
 
@@ -288,6 +327,9 @@ async function runAcp(
   let sessionUsage: TokenUsage | undefined;
   let costUsd: number | undefined;
   let costSource: "acp-usage-update" | null = null;
+  let contextUsed: number | null = null;
+  let contextSize: number | null = null;
+  let transientRetries = 0;
   let stallCount = 0;
   let stallBlock: string | undefined;
   let timedOut = false;
@@ -372,22 +414,25 @@ async function runAcp(
       let attemptSessionId = resumeId;
       let rejection: Error | undefined;
 
+      const rejectPending = (reason: Error) => {
+        rejection ??= reason;
+        for (const entry of pending.values()) entry.reject(reason);
+        pending.clear();
+      };
       const closePromise = new Promise<{
         code: number | null;
         signal: NodeJS.Signals | null;
       }>((resolve) => {
-        child.once("close", (code, sig) => resolve({ code, signal: sig }));
+        child.once("close", (code, sig) => {
+          rejectPending(new ProcessExitError(code, sig));
+          resolve({ code, signal: sig });
+        });
       });
       child.once("error", (err) => {
         rejection = err;
         for (const entry of pending.values()) entry.reject(err);
         pending.clear();
       });
-      const rejectPending = (reason: Error) => {
-        rejection ??= reason;
-        for (const entry of pending.values()) entry.reject(reason);
-        pending.clear();
-      };
 
       const writeRaw = (line: string): boolean => {
         protocol.push(line);
@@ -532,6 +577,8 @@ async function runAcp(
             const text = chunkText(update.content);
             if (text) allText += text;
           } else if (kind === "usage_update") {
+            if (typeof update.used === "number") contextUsed = update.used;
+            if (typeof update.size === "number") contextSize = update.size;
             if (
               isObject(update.cost) &&
               typeof update.cost.amount === "number"
@@ -620,14 +667,35 @@ async function runAcp(
         }
       };
 
+      const reminderText =
+        config.factory.validation.length > 0
+          ? `${RESULT_REMINDER}\n\nValidation commands: ${config.factory.validation
+              .map((command) => `\`${command}\``)
+              .join(", ")}. Run them before you finish.`
+          : RESULT_REMINDER;
       touch();
       try {
-        await send("initialize", {
+        const initialized = await send("initialize", {
           protocolVersion: 1,
           clientCapabilities: {
             fs: { readTextFile: false, writeTextFile: false },
           },
         });
+        const capabilities = isObject(initialized)
+          ? initialized.agentCapabilities
+          : undefined;
+        if (
+          !isObject(initialized) ||
+          initialized.protocolVersion !== 1 ||
+          !isObject(capabilities) ||
+          capabilities.loadSession !== true ||
+          !isObject(capabilities.sessionCapabilities)
+        )
+          throw new AcpError(
+            "Command Code ACP initialize did not report protocol 1 with loadSession and session capabilities.",
+            undefined,
+            undefined,
+          );
         if (resumeId !== undefined) {
           try {
             await send("session/resume", {
@@ -678,7 +746,7 @@ async function runAcp(
         await promptOnce(prompt);
         if (!hasResultBlock(allText) && !reminded) {
           reminded = true;
-          await promptOnce(RESULT_REMINDER);
+          await promptOnce(reminderText);
         }
         if (sessionId !== undefined) {
           await Promise.race([
@@ -710,31 +778,60 @@ async function runAcp(
           failed = { kind: "aborted" };
           break;
         }
+        let outcome: AttemptResult;
         if (wasKilled) {
-          failed = {
+          outcome = {
             kind: "failed",
             error: err instanceof Error ? err.message : String(err),
             failureClass: "killed",
             exitCode: null,
           };
-          break;
-        }
-        if (err instanceof AcpError) {
+        } else if (err instanceof ProcessExitError) {
+          outcome = {
+            kind: "failed",
+            error: err.message,
+            failureClass:
+              err.exitCode === null
+                ? "process-error"
+                : (EXIT_CODE_FAILURES[err.exitCode] ?? "exit-error"),
+            exitCode: err.exitCode,
+          };
+        } else if (err instanceof AcpError) {
           const mapped = acpFailure(err);
-          failed = {
+          outcome = {
             kind: "failed",
             error: err.message,
             failureClass: mapped.failureClass,
             exitCode: mapped.exitCode,
           };
+        } else if (rejection instanceof ProcessExitError) {
+          outcome = {
+            kind: "failed",
+            error: err instanceof Error ? err.message : String(err),
+            failureClass:
+              rejection.exitCode === null
+                ? "process-error"
+                : (EXIT_CODE_FAILURES[rejection.exitCode] ?? "exit-error"),
+            exitCode: rejection.exitCode,
+          };
         } else {
-          failed = {
+          outcome = {
             kind: "failed",
             error: err instanceof Error ? err.message : String(err),
             failureClass: rejection ? "process-error" : "protocol-error",
             exitCode: 1,
           };
         }
+        if (
+          isTransientFailure(outcome) &&
+          transientRetries < MAX_TRANSIENT_RETRIES
+        ) {
+          transientRetries++;
+          await sleep(retryDelayMs(transientRetries));
+          failed = undefined;
+          continue;
+        }
+        failed = outcome;
         break;
       } finally {
         if (quietTimer) clearTimeout(quietTimer);
@@ -786,6 +883,8 @@ async function runAcp(
     evidence.sessionUsage = sessionUsage ?? null;
     evidence.costUsd = costUsd ?? null;
     evidence.costSource = costSource;
+    evidence.contextUsed = contextUsed;
+    evidence.contextSize = contextSize;
     evidence.durationMs = Math.round(performance.now() - started);
     await writeEvidence(evidencePath, evidence).catch(() => {});
     await closeStream(sessionLog);
@@ -821,12 +920,29 @@ function acpFailure(err: AcpError): {
   if (err.code === -32000) return { failureClass: "auth", exitCode: 3 };
   if (isObject(err.data) && err.data.kind === "usage_limit")
     return { failureClass: "usage-limit", exitCode: 5 };
+  if (err.code === -32603) return { failureClass: "api-server", exitCode: 7 };
   if (err.code === -32602)
     return { failureClass: "invalid-params", exitCode: 1 };
   return { failureClass: "protocol-error", exitCode: 1 };
 }
 
 async function runPrint(
+  config: PatchmillConfig,
+  repoRoot: string,
+  request: WorkerRequest,
+): Promise<WorkerResult> {
+  let last: WorkerResult | undefined;
+  for (let attempt = 1; attempt <= MAX_TRANSIENT_RETRIES + 1; attempt++) {
+    const result = await runPrintOnce(config, repoRoot, request);
+    last = result;
+    if (!isTransientFailure(result) || attempt > MAX_TRANSIENT_RETRIES)
+      return result;
+    await sleep(retryDelayMs(attempt));
+  }
+  return last!;
+}
+
+async function runPrintOnce(
   config: PatchmillConfig,
   repoRoot: string,
   request: WorkerRequest,
@@ -935,11 +1051,16 @@ async function runPrint(
       if (typeof message.error === "string") resultError = message.error;
     }
   });
+  let spawnError: string | undefined;
   const closeInfo = await new Promise<{
     code: number | null;
     signal: NodeJS.Signals | null;
   }>((resolve) => {
     child.once("close", (code, sig) => resolve({ code, signal: sig }));
+    child.once("error", (err) => {
+      spawnError = err.message;
+      resolve({ code: null, signal: null });
+    });
   });
   if (timer) clearTimeout(timer);
   if (escalation) clearTimeout(escalation);
@@ -950,18 +1071,22 @@ async function runPrint(
   const failureClass =
     timedOut || aborted
       ? null
-      : exitCode !== null && exitCode !== 0
-        ? (EXIT_CODE_FAILURES[exitCode] ?? "exit-error")
-        : resultError
-          ? "result-error"
-          : null;
+      : spawnError !== undefined
+        ? "process-error"
+        : exitCode !== null && exitCode !== 0
+          ? (EXIT_CODE_FAILURES[exitCode] ?? "exit-error")
+          : resultError
+            ? "result-error"
+            : null;
   const error = timedOut
     ? undefined
     : aborted
       ? undefined
-      : exitCode !== null && exitCode !== 0
-        ? `command code exited with code ${exitCode}`
-        : resultError;
+      : spawnError !== undefined
+        ? spawnError
+        : exitCode !== null && exitCode !== 0
+          ? `command code exited with code ${exitCode}`
+          : resultError;
   try {
     await fs.writeFile(
       join(request.sessionDir, "acp.jsonl"),

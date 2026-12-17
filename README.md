@@ -372,6 +372,7 @@ measurements, set `LAYOUT_EVIDENCE` to a local JSON path.
 | `patchmill labels setup`                                                   | Create missing labels.                                                                                                                                                                                        |
 | `patchmill triage [--dry-run]`                                             | Run the triage skill for each candidate issue. A dry run prints the labels and comment instead of applying them.                                                                                              |
 | `patchmill run-once [--issue N] [--dry-run] [--plan-only] [--interactive]` | Advance one issue. A dry run prints the selected issue and its next step without a claim and without Pi.                                                                                                      |
+| `patchmill rework <issue> --note <text>`                                   | Re-run the current planning or implementation stage for an issue, appending the note to the run envelope.                                                                                                     |
 | `patchmill run`                                                            | Triage and run issues one at a time until stopped. See [Run unattended](#run-unattended).                                                                                                                     |
 | `patchmill release --issue N`                                              | Clear a stale claim after a hard crash.                                                                                                                                                                       |
 | `patchmill status [--all] [--issue N]`                                     | Show workflow status in local state mode. Read blockers of ready and in-progress issues live from the tracker.                                                                                                |
@@ -461,6 +462,33 @@ Each key is optional. Patchmill rejects unknown keys by name.
     "conflictRetryMinutes": 30,
     "idleBackoff": { "initialSeconds": 60, "maxSeconds": 900 },
     "errorBackoff": { "initialSeconds": 30, "maxSeconds": 1800 }
+  },
+  "factory": {
+    "worker": "pi",
+    "transport": "acp",
+    "cmdBinary": "cmd",
+    "skillsRoot": null,
+    "policyMod": null,
+    "maxTurns": {
+      "default": 100,
+      "triage": 40,
+      "selection": 40,
+      "planning": 100,
+      "implementation": 100,
+      "retro": 40
+    },
+    "models": {
+      "default": { "model": null, "effort": null },
+      "triage": { "model": null, "effort": "low" },
+      "selection": { "model": null, "effort": "low" },
+      "planning": { "model": null, "effort": "high" },
+      "implementation": { "model": null, "effort": "high" },
+      "retro": { "model": null, "effort": "low" },
+      "reviewer": { "model": null, "effort": "high" }
+    },
+    "validation": [],
+    "trustProjectConfig": false,
+    "localOnly": false
   }
 }
 ```

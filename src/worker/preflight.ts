@@ -4,6 +4,7 @@ import {
   runCommand,
   type CommandRunner,
 } from "../process/command.ts";
+import { isObject } from "./json.ts";
 
 const MIN_VERSION = [1, 99, 0] as const;
 
@@ -28,9 +29,6 @@ function atLeast(
   }
   return true;
 }
-
-const object = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function modelNames(text: string): Set<string> {
   const names = new Set<string>();
@@ -100,8 +98,8 @@ export async function preflightCommandCode(
     if (!line.trim()) continue;
     try {
       const message: unknown = JSON.parse(line);
-      if (object(message) && message.id === 1) {
-        response = object(message.result) ? message.result : undefined;
+      if (isObject(message) && message.id === 1) {
+        response = isObject(message.result) ? message.result : undefined;
         break;
       }
     } catch {
@@ -112,9 +110,9 @@ export async function preflightCommandCode(
   if (
     !response ||
     response.protocolVersion !== 1 ||
-    !object(capabilities) ||
+    !isObject(capabilities) ||
     capabilities.loadSession !== true ||
-    !object(capabilities.sessionCapabilities)
+    !isObject(capabilities.sessionCapabilities)
   )
     return {
       ok: false,

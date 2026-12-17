@@ -189,6 +189,7 @@ export async function preparePhasePrompt(
     ...(stallStop ? { stallStop } : {}),
     ...(previousStalls ? { previousStalls } : {}),
     ...(worktreeSetup ? { worktreeSetup } : {}),
+    validation: config.factory.validation,
     trusted: trustedAuthors(config, (await host.checkCli()).login),
   });
   const envelope =

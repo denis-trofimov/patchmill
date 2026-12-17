@@ -32,7 +32,11 @@ const facts: Facts = {
 async function prepare(
   t: TestContext,
   timeoutMinutes: number | null,
-  options: { labels?: string[]; specExplainer?: string } = {},
+  options: {
+    labels?: string[];
+    specExplainer?: string;
+    validation?: string[];
+  } = {},
 ) {
   const repoRoot = await fs.mkdtemp(join(tmpdir(), "patchmill-phase-prompt-"));
   t.after(() => fs.rm(repoRoot, { recursive: true, force: true }));
@@ -42,6 +46,7 @@ async function prepare(
   config.pi.timeoutMinutes = timeoutMinutes;
   if (options.specExplainer)
     config.labels.specExplainer = options.specExplainer;
+  config.factory.validation = options.validation ?? [];
   const host = {
     repository: async () => ({ owner: "o", repo: "r", defaultBranch: "main" }),
     checkCli: async () => ({ login: "maintainer" }),
@@ -102,4 +107,14 @@ test("passes the configured spec explainer label to the envelope", async (t) => 
   );
   const plain = await prepare(t, null, { specExplainer: "explain-me" });
   assert.doesNotMatch(plain.launch.envelope, /Spec explainer/);
+});
+
+test("factory validation commands are surfaced in the envelope", async (t) => {
+  const { launch } = await prepare(t, 120, {
+    validation: ["npm test", "npm run lint"],
+  });
+  assert.match(
+    launch.envelope,
+    /- Validation commands: run `npm test`, `npm run lint` before you finish\./,
+  );
 });

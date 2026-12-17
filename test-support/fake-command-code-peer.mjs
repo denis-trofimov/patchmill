@@ -43,6 +43,14 @@ if (argv[0] === "-p") {
   });
   process.stdin.on("end", () => {
     log({ event: "prompt", mode: "print", text: prompt });
+    const state = readState();
+    state.printCount = (state.printCount ?? 0) + 1;
+    writeState(state);
+    const exitCode = Array.isArray(config.exitCodes)
+      ? (config.exitCodes[
+          Math.min(state.printCount - 1, config.exitCodes.length - 1)
+        ] ?? 0)
+      : (config.exitCode ?? 0);
     const usage = config.usage ?? { inputTokens: 11, outputTokens: 7 };
     const text =
       config.assistantText ?? block(config.status ?? "done", "print ok");
@@ -52,14 +60,14 @@ if (argv[0] === "-p") {
     process.stdout.write(
       `${JSON.stringify({
         type: "result",
-        subtype: config.exitCode ? "error" : "success",
+        subtype: exitCode ? "error" : "success",
         usage,
         durationMs: 12,
         finalText: text,
         sessionId: config.sessionId ?? "print-session",
         ...(config.resultError ? { error: config.resultError } : {}),
       })}\n`,
-      () => process.exit(config.exitCode ?? 0),
+      () => process.exit(exitCode),
     );
   });
 } else {
@@ -100,6 +108,15 @@ function acpMode() {
       send({ jsonrpc: "2.0", id, error: { code, message: text } });
     switch (message.method) {
       case "initialize":
+        if (config.badHandshake) {
+          reply({
+            protocolVersion: 1,
+            agentCapabilities: {},
+            authMethods: [],
+            agentInfo: { name: "Command Code", version: "test" },
+          });
+          break;
+        }
         reply({
           protocolVersion: 1,
           agentCapabilities: {
@@ -144,6 +161,8 @@ function acpMode() {
         state.promptCount++;
         writeState(state);
         if (config.scenario === "hang") return;
+        if (config.scenario === "exit-once" && state.promptCount === 1)
+          process.exit(config.exitCode ?? 7);
         if (config.scenario === "stall-once" && state.promptCount === 1) return;
         if (config.scenario === "reminder" && state.promptCount === 1) {
           send({

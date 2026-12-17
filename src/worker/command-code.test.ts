@@ -71,7 +71,7 @@ async function setup(
       FAKE_CP_CONFIG: scenarioPath,
       FAKE_CP_LOG: peerLogPath,
       FAKE_CP_STATE: statePath,
-      CMD_FACTORY_HOME: "/factory/home",
+      HOME: "/factory/home",
     },
   };
   const readPeerLog = async () => {
@@ -352,7 +352,11 @@ test("print transport parses the NDJSON result and records evidence", async (t) 
     scenario: { usage: { inputTokens: 11, outputTokens: 7 } },
     factory: { transport: "print" },
   });
-  const result = await f.worker.run(f.request);
+  const result = await f.worker.run({
+    ...f.request,
+    phase: "triage",
+    skillPath: "/factory/skills/patchmill-issue-triage",
+  });
   assert.equal(result.exitCode, 0);
   assert.equal(result.reminded, false);
   assert.match(result.text, /"status":"done"/);
@@ -386,8 +390,73 @@ test("print transport maps a rate-limit exit code", async (t) => {
     scenario: { exitCode: 5 },
     factory: { transport: "print" },
   });
-  const result = await f.worker.run(f.request);
+  const result = await f.worker.run({
+    ...f.request,
+    phase: "triage",
+    skillPath: "/factory/skills/patchmill-issue-triage",
+  });
   assert.equal(result.exitCode, 5);
   assert.equal(result.failureClass, "rate-limited");
   assert.match(result.error ?? "", /exited with code 5/);
+});
+
+test("print transport refuses planning and implementation phases", async (t) => {
+  const f = await setup(t, { factory: { transport: "print" } });
+  await assert.rejects(
+    f.worker.run(f.request),
+    /print transport is not supported for planning or implementation/,
+  );
+});
+
+test("ACP initialize must report protocol 1 with session capabilities", async (t) => {
+  const f = await setup(t, { scenario: { badHandshake: true } });
+  const result = await f.worker.run(f.request);
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.failureClass, "protocol-error");
+  assert.match(result.error ?? "", /initialize did not report protocol 1/);
+});
+
+test("an ACP child exit mid-prompt is observed and retried while transient", async (t) => {
+  const f = await setup(t, {
+    scenario: { scenario: "exit-once", exitCode: 7 },
+  });
+  const result = await f.worker.run(f.request);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stalls, 0);
+  assert.match(result.text, /"status":"done"/);
+  const peer = await f.readPeerLog();
+  const starts = peer.filter((entry) => entry.event === "start");
+  assert.equal(starts.length, 2);
+  const received = peer
+    .filter(
+      (entry) =>
+        entry.event === "recv" &&
+        typeof entry.msg === "object" &&
+        entry.msg !== null,
+    )
+    .map((entry) => entry.msg as Record<string, unknown>);
+  const prompts = received
+    .filter((message) => message.method === "session/prompt")
+    .map(
+      (message) =>
+        (message.params as { prompt?: { text?: string }[] } | undefined)
+          ?.prompt?.[0]?.text,
+    );
+  assert.deepEqual(prompts, ["Do the work.", STALL_CONTINUATION]);
+});
+
+test("print transport retries transient exit codes up to three times", async (t) => {
+  const f = await setup(t, {
+    scenario: { exitCodes: [6, 0] },
+    factory: { transport: "print" },
+  });
+  const result = await f.worker.run({
+    ...f.request,
+    phase: "triage",
+    skillPath: "/factory/skills/patchmill-issue-triage",
+  });
+  assert.equal(result.exitCode, 0);
+  assert.match(result.text, /"status":"done"/);
+  const peer = await f.readPeerLog();
+  assert.equal(peer.filter((entry) => entry.event === "prompt").length, 2);
 });

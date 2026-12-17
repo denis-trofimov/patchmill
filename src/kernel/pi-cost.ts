@@ -5,6 +5,7 @@ import {
   parseUsageRecord,
   type ParsedRecord,
 } from "./pi-usage-records.ts";
+import { isObject } from "../worker/json.ts";
 
 export type PiUsage = {
   inputTokens: number;
@@ -100,10 +101,6 @@ export function matchesFile(
   return false;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * Command Code adapter evidence records under a session or sessions directory.
  * The adapter writes one `evidence.json` per phase session; its sessionUsage is
@@ -129,10 +126,10 @@ async function readEvidenceUsage(dir: string): Promise<PiUsageRecord[]> {
       if (entry.name !== "evidence.json") continue;
       try {
         const doc: unknown = JSON.parse(await fs.readFile(path, "utf8"));
-        if (!isRecord(doc)) continue;
-        const raw = isRecord(doc.sessionUsage)
+        if (!isObject(doc)) continue;
+        const raw = isObject(doc.sessionUsage)
           ? doc.sessionUsage
-          : isRecord(doc.usage)
+          : isObject(doc.usage)
             ? doc.usage
             : undefined;
         if (!raw) continue;

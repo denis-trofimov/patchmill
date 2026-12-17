@@ -637,8 +637,8 @@ test("factory accepts the Command Code worker config with partial overrides", ()
       worker: "command-code",
       transport: "print",
       cmdBinary: "/opt/cmd",
-      skillsRoot: "/home/denis/factory/skills",
-      policyMod: "/home/denis/factory/policy/factory-mod.ts",
+      skillsRoot: "/srv/factory/skills",
+      policyMod: "/srv/factory/policy/factory-mod.ts",
       validation: ["npm test", "npm run lint"],
       maxTurns: { planning: 7 },
       models: { planning: { model: "model-x", effort: "high" } },
@@ -647,8 +647,8 @@ test("factory accepts the Command Code worker config with partial overrides", ()
   assert.equal(factory.worker, "command-code");
   assert.equal(factory.transport, "print");
   assert.equal(factory.cmdBinary, "/opt/cmd");
-  assert.equal(factory.skillsRoot, "/home/denis/factory/skills");
-  assert.equal(factory.policyMod, "/home/denis/factory/policy/factory-mod.ts");
+  assert.equal(factory.skillsRoot, "/srv/factory/skills");
+  assert.equal(factory.policyMod, "/srv/factory/policy/factory-mod.ts");
   assert.deepEqual(factory.validation, ["npm test", "npm run lint"]);
   assert.deepEqual(factory.maxTurns.planning, 7);
   assert.equal(factory.maxTurns.triage, 40);
