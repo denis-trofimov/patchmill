@@ -16,6 +16,7 @@ import { parsePlanningBranch } from "./names.ts";
 import type { Phase } from "./phase.ts";
 import { specExplainerFact, specExplainerRequest } from "./spec-explainer.ts";
 import { previousStallsFact } from "./stall-text.ts";
+import { validationCommandsLine } from "./result.ts";
 import type { Stall } from "./stall-watch.ts";
 import type { TrackedIssue } from "./workflow-state.ts";
 import { hookCommand, type WorktreeSetup } from "./worktree-setup.ts";
@@ -148,7 +149,7 @@ function worktreeSetupFact(setup: WorktreeSetup | undefined): string {
 
 function validationFact(commands: string[] | undefined): string {
   if (!commands || commands.length === 0) return "";
-  return `\n- Validation commands: run ${commands.map((command) => `\`${command}\``).join(", ")} before you finish.`;
+  return `\n- ${validationCommandsLine(commands)}`;
 }
 
 function stallFact(stall: RunEnvelopeInput["stallStop"]): string {

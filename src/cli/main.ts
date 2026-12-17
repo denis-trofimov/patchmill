@@ -27,7 +27,7 @@ Commands:
   labels      Manage repository labels.
   triage      Classify repository issues for agent readiness.
   run-once    Advance one issue.
-  rework      Re-run the current stage of an issue with operator feedback.
+  rework      Re-run the current planning or implementation stage with operator feedback.
   run         Triage and run issues until stopped.
   release     Reset an issue from in-progress to ready.
   status      Show local workflow state (local state mode).

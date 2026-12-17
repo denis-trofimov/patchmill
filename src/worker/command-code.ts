@@ -4,7 +4,11 @@ import fs from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import readline from "node:readline";
 import type { PatchmillConfig } from "../config/config.ts";
-import { hasResultBlock, RESULT_REMINDER } from "../kernel/result.ts";
+import {
+  hasResultBlock,
+  RESULT_REMINDER,
+  validationCommandsLine,
+} from "../kernel/result.ts";
 import { signalGroup } from "../process/process-group.ts";
 import { isObject } from "./json.ts";
 import type {
@@ -36,15 +40,37 @@ const MAX_TRANSIENT_RETRIES = 3;
 
 class ProcessExitError extends Error {
   readonly exitCode: number | null;
-  readonly signal: NodeJS.Signals | null;
   constructor(code: number | null, signal: NodeJS.Signals | null) {
     super(
       `Command Code exited before completing the session (code ${code ?? "none"}${signal ? `, signal ${signal}` : ""}).`,
     );
     this.name = "ProcessExitError";
     this.exitCode = code;
-    this.signal = signal;
   }
+}
+
+function processExitOutcome(
+  error: ProcessExitError,
+  message: string,
+): {
+  kind: "failed";
+  error: string;
+  failureClass: string;
+  exitCode: number | null;
+} {
+  if (error.exitCode === null || error.exitCode === 0)
+    return {
+      kind: "failed",
+      error: message,
+      failureClass: "no-response",
+      exitCode: null,
+    };
+  return {
+    kind: "failed",
+    error: message,
+    failureClass: EXIT_CODE_FAILURES[error.exitCode] ?? "exit-error",
+    exitCode: error.exitCode,
+  };
 }
 
 const sleep = (ms: number) =>
@@ -58,11 +84,12 @@ function isTransientFailure(result: {
   failureClass?: string;
   exitCode: number | null;
 }): boolean {
+  const exitClass =
+    result.exitCode === null ? undefined : EXIT_CODE_FAILURES[result.exitCode];
   return (
     (result.failureClass !== undefined &&
       TRANSIENT_FAILURES.has(result.failureClass)) ||
-    (result.exitCode !== null &&
-      (result.exitCode === 6 || result.exitCode === 7 || result.exitCode === 9))
+    (exitClass !== undefined && TRANSIENT_FAILURES.has(exitClass))
   );
 }
 
@@ -376,7 +403,12 @@ async function runAcp(
     let attemptNumber = 0;
     let failed: AttemptResult | undefined;
     for (;;) {
-      if (request.signal?.aborted) {
+      if (timedOut) {
+        failed = { kind: "timed-out" };
+        resultExitCode = null;
+        break;
+      }
+      if (aborted || request.signal?.aborted) {
         aborted = true;
         failed = { kind: "aborted" };
         resultExitCode = null;
@@ -429,9 +461,7 @@ async function runAcp(
         });
       });
       child.once("error", (err) => {
-        rejection = err;
-        for (const entry of pending.values()) entry.reject(err);
-        pending.clear();
+        rejectPending(err);
       });
 
       const writeRaw = (line: string): boolean => {
@@ -669,9 +699,7 @@ async function runAcp(
 
       const reminderText =
         config.factory.validation.length > 0
-          ? `${RESULT_REMINDER}\n\nValidation commands: ${config.factory.validation
-              .map((command) => `\`${command}\``)
-              .join(", ")}. Run them before you finish.`
+          ? `${RESULT_REMINDER}\n\n${validationCommandsLine(config.factory.validation)}`
           : RESULT_REMINDER;
       touch();
       try {
@@ -787,15 +815,7 @@ async function runAcp(
             exitCode: null,
           };
         } else if (err instanceof ProcessExitError) {
-          outcome = {
-            kind: "failed",
-            error: err.message,
-            failureClass:
-              err.exitCode === null
-                ? "process-error"
-                : (EXIT_CODE_FAILURES[err.exitCode] ?? "exit-error"),
-            exitCode: err.exitCode,
-          };
+          outcome = processExitOutcome(err, err.message);
         } else if (err instanceof AcpError) {
           const mapped = acpFailure(err);
           outcome = {
@@ -805,15 +825,10 @@ async function runAcp(
             exitCode: mapped.exitCode,
           };
         } else if (rejection instanceof ProcessExitError) {
-          outcome = {
-            kind: "failed",
-            error: err instanceof Error ? err.message : String(err),
-            failureClass:
-              rejection.exitCode === null
-                ? "process-error"
-                : (EXIT_CODE_FAILURES[rejection.exitCode] ?? "exit-error"),
-            exitCode: rejection.exitCode,
-          };
+          outcome = processExitOutcome(
+            rejection,
+            err instanceof Error ? err.message : String(err),
+          );
         } else {
           outcome = {
             kind: "failed",
@@ -920,7 +935,15 @@ function acpFailure(err: AcpError): {
   if (err.code === -32000) return { failureClass: "auth", exitCode: 3 };
   if (isObject(err.data) && err.data.kind === "usage_limit")
     return { failureClass: "usage-limit", exitCode: 5 };
-  if (err.code === -32603) return { failureClass: "api-server", exitCode: 7 };
+  if (err.code === -32603) {
+    const status =
+      isObject(err.data) && typeof err.data.status === "number"
+        ? err.data.status
+        : undefined;
+    return status !== undefined && status >= 500
+      ? { failureClass: "api-server", exitCode: 7 }
+      : { failureClass: "protocol-error", exitCode: 1 };
+  }
   if (err.code === -32602)
     return { failureClass: "invalid-params", exitCode: 1 };
   return { failureClass: "protocol-error", exitCode: 1 };
@@ -931,15 +954,12 @@ async function runPrint(
   repoRoot: string,
   request: WorkerRequest,
 ): Promise<WorkerResult> {
-  let last: WorkerResult | undefined;
-  for (let attempt = 1; attempt <= MAX_TRANSIENT_RETRIES + 1; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     const result = await runPrintOnce(config, repoRoot, request);
-    last = result;
     if (!isTransientFailure(result) || attempt > MAX_TRANSIENT_RETRIES)
       return result;
     await sleep(retryDelayMs(attempt));
   }
-  return last!;
 }
 
 async function runPrintOnce(

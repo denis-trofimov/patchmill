@@ -532,6 +532,17 @@ These keys change the most:
   oldest first.
 - `git.baseBranch: null` uses the default branch of the remote.
 - `run` sets the triage interval and the wait limits of `patchmill run`.
+- `factory.worker` is `"pi"` (the bundled Pi runtime) or `"command-code"` (the
+  Command Code worker over ACP). `factory.transport` is `"acp"` or the
+  diagnostics-only `"print"` fallback; `"print"` is refused for planning and
+  implementation. `factory.cmdBinary` is the Command Code executable (default
+  `cmd`). `factory.skillsRoot` is the shared skill pack directory passed as
+  `--skill`; `factory.policyMod` is the companion policy mod passed as `--mod`.
+  `factory.maxTurns` and `factory.models` set per-phase turn caps and optional
+  model/effort overrides (`null` inherits the session default).
+  `factory.validation` adds exact validation commands to the run envelope.
+  `factory.trustProjectConfig` records a per-worktree trust exception, and
+  `factory.localOnly` adds `--local-only` for BYOK providers.
 
 The label names must be different from each other. The comparison ignores case.
 `init` does not change a valid configuration, and rejects an invalid one. The

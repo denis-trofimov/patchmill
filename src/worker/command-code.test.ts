@@ -148,6 +148,8 @@ test("ACP run handshakes, configures model/effort, rejects permissions and write
   assert.equal(evidence.reminded, false);
   assert.equal(evidence.stallCount, 0);
   assert.equal(evidence.error, null);
+  assert.equal(evidence.contextUsed, 100);
+  assert.equal(evidence.contextSize, 1000);
   assert.deepEqual(evidence.usage, {
     inputTokens: 20,
     outputTokens: 10,
@@ -459,4 +461,18 @@ test("print transport retries transient exit codes up to three times", async (t)
   assert.match(result.text, /"status":"done"/);
   const peer = await f.readPeerLog();
   assert.equal(peer.filter((entry) => entry.event === "prompt").length, 2);
+});
+
+test("a deadline that expires during transient backoff stops the retry loop", async (t) => {
+  const f = await setup(t, {
+    scenario: { scenario: "exit-once", exitCode: 7 },
+  });
+  const result = await f.worker.run({ ...f.request, timeoutMs: 300 });
+  assert.equal(result.timedOut, true);
+  assert.equal(result.aborted, false);
+  assert.equal(result.exitCode, null);
+  const peer = await f.readPeerLog();
+  assert.equal(peer.filter((entry) => entry.event === "start").length, 1);
+  const evidence = await f.readEvidence();
+  assert.equal(evidence.timedOut, true);
 });
