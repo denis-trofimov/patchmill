@@ -541,8 +541,9 @@ These keys change the most:
   `factory.maxTurns` and `factory.models` set per-phase turn caps and optional
   model/effort overrides (`null` inherits the session default).
   `factory.validation` adds exact validation commands to the run envelope.
-  `factory.trustProjectConfig` records a per-worktree trust exception, and
-  `factory.localOnly` adds `--local-only` for BYOK providers.
+  `factory.trustProjectConfig` marks a repo whose per-worktree project-config
+  trust exception is recorded in the runner registry, and `factory.localOnly`
+  adds `--local-only` for BYOK providers.
 
 The label names must be different from each other. The comparison ignores case.
 `init` does not change a valid configuration, and rejects an invalid one. The

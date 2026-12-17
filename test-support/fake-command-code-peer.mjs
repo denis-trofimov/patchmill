@@ -163,6 +163,21 @@ function acpMode() {
         if (config.scenario === "hang") return;
         if (config.scenario === "exit-once" && state.promptCount === 1)
           process.exit(config.exitCode ?? 7);
+        if (config.scenario === "internal-once" && state.promptCount === 1) {
+          send({
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32603,
+              message: "internal server error",
+              data:
+                config.internalStatus === undefined
+                  ? {}
+                  : { status: config.internalStatus },
+            },
+          });
+          break;
+        }
         if (config.scenario === "stall-once" && state.promptCount === 1) return;
         if (config.scenario === "reminder" && state.promptCount === 1) {
           send({

@@ -476,3 +476,41 @@ test("a deadline that expires during transient backoff stops the retry loop", as
   const evidence = await f.readEvidence();
   assert.equal(evidence.timedOut, true);
 });
+
+test("a child that exits 0 mid-prompt is treated as a transient no-response", async (t) => {
+  const f = await setup(t, {
+    scenario: { scenario: "exit-once", exitCode: 0 },
+  });
+  const result = await f.worker.run(f.request);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stalls, 0);
+  assert.match(result.text, /"status":"done"/);
+  const peer = await f.readPeerLog();
+  assert.equal(peer.filter((entry) => entry.event === "start").length, 2);
+});
+
+test("ACP internal errors retry only when the reported status is a 5xx", async (t) => {
+  const transient = await setup(t, {
+    scenario: { scenario: "internal-once", internalStatus: 500 },
+  });
+  const retried = await transient.worker.run(transient.request);
+  assert.equal(retried.exitCode, 0);
+  assert.match(retried.text, /"status":"done"/);
+  assert.equal(
+    (await transient.readPeerLog()).filter((entry) => entry.event === "start")
+      .length,
+    2,
+  );
+
+  const final = await setup(t, {
+    scenario: { scenario: "internal-once", internalStatus: 400 },
+  });
+  const stopped = await final.worker.run(final.request);
+  assert.equal(stopped.exitCode, 1);
+  assert.equal(stopped.failureClass, "protocol-error");
+  assert.equal(
+    (await final.readPeerLog()).filter((entry) => entry.event === "start")
+      .length,
+    1,
+  );
+});
