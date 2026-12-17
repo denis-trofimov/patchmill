@@ -7,6 +7,7 @@ import { resolvePiSubagentsPackageRoot } from "../../../pi/pi-subagents-package.
 import type { CommandRunner } from "../../../process/command.ts";
 import type { CliOutput } from "../../main.ts";
 import { resolveBundledPiCommand } from "../../pi-cli.ts";
+import { createAgentWorker } from "../../../worker/factory.ts";
 
 /** The run-once dependencies for one repository. The terminal console and
  * Web session processes build the same object. */
@@ -26,6 +27,7 @@ export function createRunOnceDeps(input: {
     now,
     warn: (message) => output.stderr(`Warning: ${message}`),
   });
+  const worker = createAgentWorker(config, repoRoot);
   return {
     host,
     workflow,
@@ -33,6 +35,7 @@ export function createRunOnceDeps(input: {
     git: createKernelGit(runner, repoRoot),
     piCommand: resolveBundledPiCommand(),
     extensionPaths: [resolvePiSubagentsPackageRoot()],
+    ...(worker ? { worker } : {}),
     repoRoot,
     now,
     output,

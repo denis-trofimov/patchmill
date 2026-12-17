@@ -616,3 +616,64 @@ test("pull request draft keys reject a string", () => {
       error.message.includes("draftPullRequests.planning"),
   );
 });
+
+test("factory defaults to the upstream Pi worker", () => {
+  const factory = parseConfig({}).factory;
+  assert.equal(factory.worker, "pi");
+  assert.equal(factory.transport, "acp");
+  assert.equal(factory.cmdBinary, "cmd");
+  assert.equal(factory.skillsRoot, null);
+  assert.equal(factory.policyMod, null);
+  assert.deepEqual(factory.validation, []);
+  assert.equal(factory.trustProjectConfig, false);
+  assert.equal(factory.localOnly, false);
+  assert.equal(factory.maxTurns.default, 100);
+  assert.deepEqual(factory.models.planning, { model: null, effort: "high" });
+});
+
+test("factory accepts the Command Code worker config with partial overrides", () => {
+  const factory = parseConfig({
+    factory: {
+      worker: "command-code",
+      transport: "print",
+      cmdBinary: "/opt/cmd",
+      skillsRoot: "/home/denis/factory/skills",
+      policyMod: "/home/denis/factory/policy/factory-mod.ts",
+      validation: ["npm test", "npm run lint"],
+      maxTurns: { planning: 7 },
+      models: { planning: { model: "model-x", effort: "high" } },
+    },
+  }).factory;
+  assert.equal(factory.worker, "command-code");
+  assert.equal(factory.transport, "print");
+  assert.equal(factory.cmdBinary, "/opt/cmd");
+  assert.equal(factory.skillsRoot, "/home/denis/factory/skills");
+  assert.equal(factory.policyMod, "/home/denis/factory/policy/factory-mod.ts");
+  assert.deepEqual(factory.validation, ["npm test", "npm run lint"]);
+  assert.deepEqual(factory.maxTurns.planning, 7);
+  assert.equal(factory.maxTurns.triage, 40);
+  assert.deepEqual(factory.models.planning, {
+    model: "model-x",
+    effort: "high",
+  });
+  assert.deepEqual(factory.models.triage, {
+    model: null,
+    effort: "low",
+  });
+});
+
+test("factory rejects invalid workers, transports, turn caps and blank values", () => {
+  for (const raw of [
+    { factory: { worker: "claude" } },
+    { factory: { transport: "http" } },
+    { factory: { cmdBinary: " " } },
+    { factory: { skillsRoot: "" } },
+    { factory: { policyMod: " " } },
+    { factory: { validation: ["npm test", " "] } },
+    { factory: { maxTurns: { planning: 0 } } },
+    { factory: { maxTurns: { planning: 1.5 } } },
+    { factory: { models: { planning: { model: "" } } } },
+    { factory: { models: { deepseek: { model: "m" } } } },
+  ])
+    assert.throws(() => parseConfig(raw), ConfigError);
+});

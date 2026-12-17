@@ -5,6 +5,7 @@ import { renderSelectionEnvelope } from "./envelope.ts";
 import { probeIssueLock } from "./lock.ts";
 import { newRunId } from "./names.ts";
 import { supervisePi } from "./pi-supervisor.ts";
+import { workerPiSession } from "../worker/types.ts";
 import {
   lastProviderFailure,
   providerFailureNotice,
@@ -26,7 +27,7 @@ const REASON_LIMIT = 200;
 
 export type RankingDeps = Pick<
   RunOnceDeps,
-  "host" | "piCommand" | "repoRoot" | "now"
+  "host" | "piCommand" | "repoRoot" | "now" | "worker"
 >;
 
 export type RankingInput = {
@@ -123,19 +124,34 @@ async function runSession(input: RankingInput): Promise<SessionOutcome> {
     }),
   );
   const sessionDir = join(runDir, "sessions", "1");
-  const session = await supervisePi({
-    command: deps.piCommand,
-    cwd: deps.repoRoot,
-    agentDir: resolve(deps.repoRoot, config.pi.agentDir),
-    sessionDir,
-    skillPath,
-    promptPath,
-    logPath: join(runDir, "session-1.log"),
-    onOutput: () => {},
-    extensionPaths: [],
-    timeoutMs: selectionTimeoutMs(config.pi.timeoutMinutes),
-    ...(signal ? { signal } : {}),
-  });
+  const logPath = join(runDir, "session-1.log");
+  const timeoutMs = selectionTimeoutMs(config.pi.timeoutMinutes);
+  const session = deps.worker
+    ? workerPiSession(
+        await deps.worker.run({
+          phase: "selection",
+          cwd: deps.repoRoot,
+          skillPath,
+          promptPath,
+          sessionDir,
+          logPath,
+          timeoutMs,
+          ...(signal ? { signal } : {}),
+        }),
+      )
+    : await supervisePi({
+        command: deps.piCommand,
+        cwd: deps.repoRoot,
+        agentDir: resolve(deps.repoRoot, config.pi.agentDir),
+        sessionDir,
+        skillPath,
+        promptPath,
+        logPath,
+        onOutput: () => {},
+        extensionPaths: [],
+        timeoutMs,
+        ...(signal ? { signal } : {}),
+      });
   if (session.aborted || signal?.aborted) return { kind: "aborted" };
   if (session.timedOut)
     return { kind: "failed", reason: "the session timed out" };

@@ -100,6 +100,67 @@ export function matchesFile(
   return false;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Command Code adapter evidence records under a session or sessions directory.
+ * The adapter writes one `evidence.json` per phase session; its sessionUsage is
+ * the cumulative token total for that session and costUsd is the ACP-reported
+ * estimate when present. Unreadable evidence files are skipped.
+ */
+async function readEvidenceUsage(dir: string): Promise<PiUsageRecord[]> {
+  const records: PiUsageRecord[] = [];
+  async function walk(current: string, relative: string): Promise<void> {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await fs.readdir(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = join(current, entry.name);
+      const name = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await walk(path, name);
+        continue;
+      }
+      if (entry.name !== "evidence.json") continue;
+      try {
+        const doc: unknown = JSON.parse(await fs.readFile(path, "utf8"));
+        if (!isRecord(doc)) continue;
+        const raw = isRecord(doc.sessionUsage)
+          ? doc.sessionUsage
+          : isRecord(doc.usage)
+            ? doc.usage
+            : undefined;
+        if (!raw) continue;
+        const input =
+          typeof raw.inputTokens === "number" ? raw.inputTokens : undefined;
+        const output =
+          typeof raw.outputTokens === "number" ? raw.outputTokens : undefined;
+        if (input === undefined && output === undefined) continue;
+        const costUsd =
+          typeof doc.costUsd === "number" ? doc.costUsd : undefined;
+        records.push({
+          key: `evidence:${name}`,
+          model: typeof doc.worker === "string" ? doc.worker : "command-code",
+          usage: {
+            inputTokens: input ?? 0,
+            outputTokens: output ?? 0,
+            ...(costUsd === undefined ? {} : { costUsd }),
+          },
+        });
+      } catch {
+        // An unreadable evidence file is not usage.
+      }
+    }
+  }
+  await walk(dir, "");
+  return records;
+}
+
 /**
  * Reads the usage records below a session directory and counts each subagent
  * child once. `seen` holds the keys already counted by the caller, for example
@@ -144,6 +205,13 @@ export async function readSessionUsage(
         if (!skip) records.push(record);
       }
     }
+  }
+  const evidence = await readEvidenceUsage(sessionDir);
+  for (const record of evidence) {
+    found = true;
+    if (record.key && seen.has(record.key)) continue;
+    if (record.key) seen.add(record.key);
+    records.push(record);
   }
   return found ? records : undefined;
 }

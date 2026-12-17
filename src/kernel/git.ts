@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { resolve } from "node:path";
 import { CommandFailedError, type CommandRunner } from "../process/command.ts";
 import { isIssueBranch } from "./names.ts";
+import { parseWorktreePorcelain } from "./worktree-list.ts";
 
 export type WorktreeInput = {
   path: string;
@@ -77,14 +78,21 @@ export function createKernelGit(
       });
     if (entries !== undefined) {
       const canonicalPath = await fs.realpath(path);
-      const registered = await git(["worktree", "list", "--porcelain", "-z"]);
-      const record = registered!
-        .split("\0\0")
-        .find((entry) =>
-          entry.split("\0").includes(`worktree ${canonicalPath}`),
-        );
+      const zResult = await runner(
+        "git",
+        ["worktree", "list", "--porcelain", "-z"],
+        { cwd: repoRoot },
+      );
+      const records =
+        zResult.code === 0
+          ? parseWorktreePorcelain(zResult.stdout, true)
+          : parseWorktreePorcelain(
+              (await git(["worktree", "list", "--porcelain"]))!,
+              false,
+            );
+      const record = records.find((entry) => entry.path === canonicalPath);
       if (record) {
-        if (!record.split("\0").includes(`branch refs/heads/${input.branch}`))
+        if (record.branch !== input.branch)
           throw new Error(
             `Worktree ${input.path}: expected branch ${input.branch}.`,
           );

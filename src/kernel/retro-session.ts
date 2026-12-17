@@ -4,6 +4,7 @@ import type { PatchmillConfig } from "../config/config.ts";
 import { renderRetroEnvelope } from "./envelope.ts";
 import { costLine, sumSessionUsage } from "./pi-cost.ts";
 import { supervisePi } from "./pi-supervisor.ts";
+import { workerPiSession } from "../worker/types.ts";
 import { parseJsonBlock } from "./result.ts";
 import {
   claimRetro,
@@ -17,7 +18,7 @@ import { triageTimeoutMs } from "./triage.ts";
 
 export type RetroSessionDeps = Pick<
   RunOnceDeps,
-  "host" | "piCommand" | "repoRoot" | "now" | "output"
+  "host" | "piCommand" | "repoRoot" | "now" | "output" | "worker"
 >;
 
 type RetroResult = { status: "done" | "failed"; summary: string };
@@ -103,19 +104,34 @@ export async function runUnattendedRetro(
         interactive: false,
       }),
     );
-    const session = await supervisePi({
-      command: deps.piCommand,
-      cwd: deps.repoRoot,
-      agentDir: resolve(deps.repoRoot, config.pi.agentDir),
-      sessionDir,
-      skillPath: resolve(deps.repoRoot, config.skills.retro),
-      promptPath,
-      logPath,
-      onOutput: () => {},
-      extensionPaths: [],
-      timeoutMs: triageTimeoutMs(config.pi.timeoutMinutes),
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
+    const skillPath = resolve(deps.repoRoot, config.skills.retro);
+    const timeoutMs = triageTimeoutMs(config.pi.timeoutMinutes);
+    const session = deps.worker
+      ? workerPiSession(
+          await deps.worker.run({
+            phase: "retro",
+            cwd: deps.repoRoot,
+            skillPath,
+            promptPath,
+            sessionDir,
+            logPath,
+            timeoutMs,
+            ...(input.signal ? { signal: input.signal } : {}),
+          }),
+        )
+      : await supervisePi({
+          command: deps.piCommand,
+          cwd: deps.repoRoot,
+          agentDir: resolve(deps.repoRoot, config.pi.agentDir),
+          sessionDir,
+          skillPath,
+          promptPath,
+          logPath,
+          onOutput: () => {},
+          extensionPaths: [],
+          timeoutMs,
+          ...(input.signal ? { signal: input.signal } : {}),
+        });
     const failure =
       session.aborted || input.signal?.aborted
         ? "cancelled"

@@ -12,6 +12,7 @@ import { runCommand, type CommandRunner } from "../../../process/command.ts";
 import type { CliOutput } from "../../main.ts";
 import { operatorName } from "../../operator-name.ts";
 import { resolveBundledPiCommand } from "../../pi-cli.ts";
+import { createAgentWorker } from "../../../worker/factory.ts";
 import { createTriageProgressReporter } from "./progress-output.ts";
 
 const HELP = `Usage: patchmill triage [--issue N] [--dry-run]
@@ -90,10 +91,12 @@ export async function main(
       env: options.env ?? process.env,
     };
     const workflow = createWorkflowState(stateInput);
+    const worker = createAgentWorker(config, repoRoot);
     const deps = {
       host,
       workflow,
       piCommand: resolveBundledPiCommand(),
+      ...(worker ? { worker } : {}),
       repoRoot,
       now,
       output,
