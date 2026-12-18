@@ -485,3 +485,33 @@ test("child usage counts when the tool result records no aggregate", async (t) =
     ],
   );
 });
+
+test("reads Command Code adapter evidence records", async (t) => {
+  const dir = await sessions(t);
+  await fs.mkdir(join(dir, "sessions", "1"), { recursive: true });
+  await fs.writeFile(
+    join(dir, "sessions", "1", "evidence.json"),
+    JSON.stringify({
+      worker: "command-code-acp",
+      sessionUsage: { inputTokens: 40, outputTokens: 20 },
+      costUsd: 0.0123,
+    }),
+  );
+  await fs.writeFile(
+    join(dir, "sessions", "2-evidence.json"),
+    JSON.stringify({
+      worker: "command-code-acp",
+      usage: { inputTokens: 5, outputTokens: 3 },
+      costUsd: null,
+    }),
+  );
+  assert.deepEqual(await sumSessionUsage(dir), {
+    inputTokens: 40,
+    outputTokens: 20,
+    costUsd: 0.0123,
+  });
+  const seen = new Set<string>();
+  const records = await readSessionUsage(dir, seen);
+  assert.equal(records?.length, 1);
+  assert.ok(seen.has("evidence:sessions/1/evidence.json"));
+});

@@ -240,3 +240,36 @@ test("an automatic pass does not retry a failed gate publication", async (t) => 
   assert.equal(g.comments().length, 2);
   assert.match(g.comments()[1]!.body, /Waiting for it to be merged/);
 });
+
+test("a rework note reruns the stage while its planning PR waits", async (t) => {
+  const g = await gated(t, [
+    {
+      writeFiles: { [spec]: "design v2" },
+      commit: "Spec v2",
+      push: true,
+      pullRequest: { draft: false, body: "Refs #9" },
+      result: done,
+    },
+  ]);
+  const outcome = await g.run(
+    {},
+    { issue: 9, reworkNote: "tighten the scope and name the open question" },
+  );
+  assert.equal(outcome.status, "stopped");
+  if (outcome.status === "stopped") assert.equal(outcome.label, "inProgress");
+  const root = dirname(g.c.lockPath);
+  const prompts = (await fs.readdir(root, { withFileTypes: true })).filter(
+    (entry) => entry.isDirectory(),
+  );
+  let reworkPrompt: string | undefined;
+  for (const entry of prompts) {
+    const text = await fs
+      .readFile(join(root, entry.name, "prompt.md"), "utf8")
+      .catch(() => undefined);
+    if (text?.includes("## Rework request")) reworkPrompt = text;
+  }
+  assert.match(
+    reworkPrompt ?? "",
+    /## Rework request\n\ntighten the scope and name the open question/,
+  );
+});

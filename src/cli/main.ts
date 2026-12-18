@@ -3,6 +3,7 @@ import { main as doctorMain } from "./commands/doctor/main.ts";
 import { main as initMain } from "./commands/init/main.ts";
 import { main as triageMain } from "./commands/triage/main.ts";
 import { main as runOnceMain } from "./commands/run-once/main.ts";
+import { main as reworkMain } from "./commands/rework/main.ts";
 import { main as runMain } from "./commands/run/main.ts";
 import { main as releaseMain } from "./commands/release/main.ts";
 import { main as statusMain } from "./commands/status/main.ts";
@@ -26,6 +27,7 @@ Commands:
   labels      Manage repository labels.
   triage      Classify repository issues for agent readiness.
   run-once    Advance one issue.
+  rework      Re-run the current planning or implementation stage with operator feedback.
   run         Triage and run issues until stopped.
   release     Reset an issue from in-progress to ready.
   status      Show local workflow state (local state mode).
@@ -105,6 +107,7 @@ const COMMANDS = new Map<string, CommandHandler>([
   ["doctor", doctorMain],
   ["triage", triageMain],
   ["run-once", runOnceMain],
+  ["rework", reworkMain],
   ["run", runMain],
   ["release", releaseMain],
   ["status", statusMain],

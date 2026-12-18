@@ -57,6 +57,7 @@ import { sweepMergedIssues } from "./merged-cleanup-sweep.ts";
 import type { RetroEnd } from "./retro-record.ts";
 import { runUnattendedRetro } from "./retro-session.ts";
 import type { ParsedResult } from "./result.ts";
+import type { AgentWorker } from "../worker/types.ts";
 import { explainMissingResult } from "./unfinished-runs.ts";
 import {
   explainProviderFailure,
@@ -77,6 +78,8 @@ export type RunOnceOptions = {
   issue?: number;
   dryRun?: boolean;
   planOnly?: boolean;
+  /** Re-run the current stage with this operator feedback in its envelope. */
+  reworkNote?: string;
   signal?: AbortSignal;
   /**
    * The per-issue lock of `issue`, which the caller already holds. The run
@@ -93,6 +96,8 @@ export type RunOnceDeps = {
   git: KernelGit;
   piCommand: PiCommandSpec;
   extensionPaths: string[];
+  /** The Command Code worker when factory.worker is "command-code". */
+  worker?: AgentWorker;
   repoRoot: string;
   now: () => Date;
   output: CliOutput;
@@ -398,6 +403,7 @@ export async function runOneIssue(
       let sinceHuman = 0;
       let feedback: string | undefined;
       let resume: { facts: Facts; text: string } | undefined;
+      let reworkNote = options.reworkNote;
       let firstDerivation = true;
       // One Setup hook instance per Run attempt: a failure runs once per attempt.
       const worktreeSetup =
@@ -443,6 +449,13 @@ export async function runOneIssue(
         }
         firstDerivation = false;
         let decision = phaseDecision(facts, feedback, !!resume);
+        if (reworkNote !== undefined && !resume) {
+          // A pre-merge rework runs the current stage even while its PR waits.
+          decision =
+            facts.stage === "implementation"
+              ? { kind: "phase", phase: "implementation" }
+              : { kind: "phase", phase: "planning" };
+        }
         if (
           deps.human &&
           !resume &&
@@ -516,7 +529,9 @@ export async function runOneIssue(
           options.signal,
           resolving !== undefined,
           setup,
+          reworkNote,
         );
+        reworkNote = undefined;
         launch.onStall = (notice) =>
           progressOutput("stderr", formatStall(notice, config.pi.maxStalls));
         sessionNumber++;

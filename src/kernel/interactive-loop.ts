@@ -15,6 +15,7 @@ import {
   type PhaseLauncher,
   type PhaseRun,
 } from "./launch.ts";
+import { commandCodeLauncher } from "../worker/launch.ts";
 import { closesIssue, type Outcome, type OutcomeLabel } from "./verify.ts";
 import type { Facts } from "./facts.ts";
 import { parsePlanningBranch } from "./names.ts";
@@ -147,7 +148,7 @@ export async function preparePhasePrompt(
   config: PatchmillConfig,
   deps: Pick<
     RunOnceDeps,
-    "host" | "repoRoot" | "piCommand" | "extensionPaths" | "human"
+    "host" | "repoRoot" | "piCommand" | "extensionPaths" | "human" | "worker"
   >,
   runDir: string,
   issue: Issue,
@@ -157,6 +158,7 @@ export async function preparePhasePrompt(
   signal?: AbortSignal,
   conflictResolution?: boolean,
   worktreeSetup?: WorktreeSetup,
+  reworkNote?: string,
 ) {
   const { host, repoRoot } = deps;
   const skill = resolvePhaseSkill(config, repoRoot, phase);
@@ -172,7 +174,7 @@ export async function preparePhasePrompt(
       ? { minutes: config.pi.stallStopMinutes, maxStalls: config.pi.maxStalls }
       : undefined;
   const previousStalls = await readStallBlock(dirname(runDir));
-  const envelope = renderRunEnvelope({
+  const rendered = renderRunEnvelope({
     repository: await host.repository(),
     issue,
     phase,
@@ -187,8 +189,13 @@ export async function preparePhasePrompt(
     ...(stallStop ? { stallStop } : {}),
     ...(previousStalls ? { previousStalls } : {}),
     ...(worktreeSetup ? { worktreeSetup } : {}),
+    validation: config.factory.validation,
     trusted: trustedAuthors(config, (await host.checkCli()).login),
   });
+  const envelope =
+    reworkNote === undefined
+      ? rendered
+      : `${rendered}\n\n## Rework request\n\n${reworkNote}\n`;
   await fs.writeFile(promptPath, envelope);
   // Children follow the Session cap, also when init or the Console never ran.
   await provisionSubagentLimits(
@@ -200,24 +207,26 @@ export async function preparePhasePrompt(
     config.pi.agentDir,
     config.pi.timeoutMinutes,
   );
-  const launcher = rpcModeLauncher({
-    command: deps.piCommand,
-    agentDir: resolve(repoRoot, config.pi.agentDir),
-    extensionPaths: deps.extensionPaths,
-    env: commandLimitsEnv(limits),
-    ...(stallPolicy
-      ? {
-          stall: {
-            limits: {
-              stopAfterMs: config.pi.stallStopMinutes * 60_000,
-              maxStalls: config.pi.maxStalls,
-              command: limits,
-            },
-            phase,
-          },
-        }
-      : {}),
-  });
+  const launcher = deps.worker
+    ? commandCodeLauncher(deps.worker)
+    : rpcModeLauncher({
+        command: deps.piCommand,
+        agentDir: resolve(repoRoot, config.pi.agentDir),
+        extensionPaths: deps.extensionPaths,
+        env: commandLimitsEnv(limits),
+        ...(stallPolicy
+          ? {
+              stall: {
+                limits: {
+                  stopAfterMs: config.pi.stallStopMinutes * 60_000,
+                  maxStalls: config.pi.maxStalls,
+                  command: limits,
+                },
+                phase,
+              },
+            }
+          : {}),
+      });
   const launch: PhaseLaunch = {
     phase,
     ...(deps.human && phase === "planning"

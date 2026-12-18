@@ -10,6 +10,7 @@ import {
 import type { PatchmillConfig } from "../config/config.ts";
 import { CommandFailedError, type CommandRunner } from "../process/command.ts";
 import { parsePlanningBranch, worktreeDirName } from "./names.ts";
+import { parseWorktreePorcelain } from "./worktree-list.ts";
 
 export type CleanupGit = (args: string[], cwd?: string) => Promise<string>;
 export type CleanupWorkspace = {
@@ -32,20 +33,17 @@ export function cleanupGit(
 export async function readCleanupWorktrees(
   git: CleanupGit,
 ): Promise<{ path: string; branch?: string }[]> {
-  return (await git(["worktree", "list", "--porcelain", "-z"]))
-    .split("\0\0")
-    .filter(Boolean)
-    .map((record) => {
-      const fields = record.split("\0");
-      const path = fields
-        .find((field) => field.startsWith("worktree "))
-        ?.slice(9);
-      if (!path) throw new Error("Invalid Git worktree registration");
-      const branch = fields
-        .find((field) => field.startsWith("branch refs/heads/"))
-        ?.slice(18);
-      return { path, ...(branch === undefined ? {} : { branch }) };
-    });
+  try {
+    return parseWorktreePorcelain(
+      await git(["worktree", "list", "--porcelain", "-z"]),
+      true,
+    );
+  } catch {
+    return parseWorktreePorcelain(
+      await git(["worktree", "list", "--porcelain"]),
+      false,
+    );
+  }
 }
 
 /** Resolve existing ancestors too, so absent paths cannot hide a symlink. */

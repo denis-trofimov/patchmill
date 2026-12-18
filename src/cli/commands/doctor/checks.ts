@@ -11,6 +11,7 @@ import { stateDir, StateStore } from "../../../state/store.ts";
 import { stateTrackingMode } from "../../../kernel/state-tracking-mode.ts";
 import type { PiCommandSpec } from "../../pi-cli.ts";
 import { checkReviewerRole } from "./reviewer-role.ts";
+import { preflightCommandCode } from "../../../worker/preflight.ts";
 
 /** `git merge-tree --write-tree` first appeared in Git 2.38. */
 const MIN_GIT = [2, 38] as const;
@@ -54,6 +55,7 @@ export async function runDoctorChecks(deps: {
   connectControlPlane?: typeof connectControlPlane;
 }): Promise<DoctorCheck[]> {
   const { repoRoot, config, host, runner } = deps;
+  const commandCode = config.factory.worker === "command-code";
   const checks: DoctorCheck[] = [];
   async function check(
     name: string,
@@ -179,54 +181,68 @@ export async function runDoctorChecks(deps: {
       ? { ok: false, message: `Missing skill files: ${missing.join(", ")}` }
       : { ok: true };
   });
-  await check("reviewer", "fail", async () => {
-    const result = await checkReviewerRole({
-      repoRoot,
-      agentDir: config.pi.agentDir,
-      timeoutMinutes: config.pi.timeoutMinutes,
-    });
-    return result.ok ? { ok: true } : { ok: false, message: result.message };
-  });
-  await check("pi-subagents", "fail", async () => {
-    resolvePiSubagentsPackageRoot();
-    return { ok: true };
-  });
-  await check("Pi smoke", "fail", async () => {
-    const runs = resolve(repoRoot, config.paths.runsDir);
-    await mkdir(runs, { recursive: true });
-    const runDir = await mkdtemp(join(runs, "doctor-"));
-    const logPath = join(runDir, "pi.log");
-    try {
-      const promptPath = join(runDir, "prompt.md");
-      await writeFile(promptPath, "Reply with exactly OK");
-      const result = await supervisePi({
-        command: deps.piCommand,
-        cwd: repoRoot,
-        agentDir: resolve(repoRoot, config.pi.agentDir),
-        sessionDir: join(runDir, "sessions"),
-        promptPath,
-        logPath,
-        extensionPaths: [],
-        timeoutMs: 120_000,
+  if (!commandCode) {
+    await check("reviewer", "fail", async () => {
+      const result = await checkReviewerRole({
+        repoRoot,
+        agentDir: config.pi.agentDir,
+        timeoutMinutes: config.pi.timeoutMinutes,
       });
-      if (
-        result.exitCode === 0 &&
-        !result.timedOut &&
-        !result.aborted &&
-        result.stdout.includes("OK")
-      )
-        return { ok: true };
-      return {
-        ok: false,
-        message: `Pi smoke failed (exit ${result.exitCode}, timeout ${result.timedOut}); log: ${logPath}`,
-      };
-    } catch (error) {
-      return {
-        ok: false,
-        message: `Pi smoke failed: ${String(error)}; log: ${logPath}`,
-      };
-    }
-  });
+      return result.ok ? { ok: true } : { ok: false, message: result.message };
+    });
+    await check("pi-subagents", "fail", async () => {
+      resolvePiSubagentsPackageRoot();
+      return { ok: true };
+    });
+  }
+  if (commandCode) {
+    await check("Command Code worker", "fail", async () => {
+      const result = await preflightCommandCode(config, {
+        runner,
+        cwd: repoRoot,
+      });
+      return result.ok
+        ? { ok: true, message: `Command Code ${result.version}` }
+        : { ok: false, message: result.message };
+    });
+  } else {
+    await check("Pi smoke", "fail", async () => {
+      const runs = resolve(repoRoot, config.paths.runsDir);
+      await mkdir(runs, { recursive: true });
+      const runDir = await mkdtemp(join(runs, "doctor-"));
+      const logPath = join(runDir, "pi.log");
+      try {
+        const promptPath = join(runDir, "prompt.md");
+        await writeFile(promptPath, "Reply with exactly OK");
+        const result = await supervisePi({
+          command: deps.piCommand,
+          cwd: repoRoot,
+          agentDir: resolve(repoRoot, config.pi.agentDir),
+          sessionDir: join(runDir, "sessions"),
+          promptPath,
+          logPath,
+          extensionPaths: [],
+          timeoutMs: 120_000,
+        });
+        if (
+          result.exitCode === 0 &&
+          !result.timedOut &&
+          !result.aborted &&
+          result.stdout.includes("OK")
+        )
+          return { ok: true };
+        return {
+          ok: false,
+          message: `Pi smoke failed (exit ${result.exitCode}, timeout ${result.timedOut}); log: ${logPath}`,
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          message: `Pi smoke failed: ${String(error)}; log: ${logPath}`,
+        };
+      }
+    });
+  }
   await check("trusted authors", "warn", async () =>
     config.host.trustedAuthors.length
       ? { ok: true }

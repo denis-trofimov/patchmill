@@ -58,8 +58,55 @@ export type PatchmillConfig = {
   run: RunConfig;
   /** Where clients reach the Control plane. Only for control-plane mode. */
   controlPlane: { url: string | null };
+  /** The agent worker seam. The "pi" default keeps upstream behavior. */
+  factory: FactoryConfig;
 };
 /** Whether an unattended Run attempt runs a Retro at an Issue run end. */
+export type FactoryWorker = "pi" | "command-code";
+export type FactoryTransport = "acp" | "print";
+export type FactoryModelSetting = {
+  model: string | null;
+  effort: string | null;
+};
+export type FactoryPhase =
+  | "triage"
+  | "selection"
+  | "planning"
+  | "implementation"
+  | "retro";
+export type FactoryModelsConfig = {
+  default: FactoryModelSetting;
+  triage: FactoryModelSetting;
+  selection: FactoryModelSetting;
+  planning: FactoryModelSetting;
+  implementation: FactoryModelSetting;
+  retro: FactoryModelSetting;
+  reviewer: FactoryModelSetting;
+};
+export type FactoryMaxTurnsConfig = {
+  default: number;
+  triage: number;
+  selection: number;
+  planning: number;
+  implementation: number;
+  retro: number;
+};
+export type FactoryConfig = {
+  /** The agent worker. "pi" keeps the upstream bundled Pi runtime. */
+  worker: FactoryWorker;
+  /** The Command Code transport: ACP (default) or print fallback. */
+  transport: FactoryTransport;
+  cmdBinary: string;
+  /** The shared skill pack directory passed to `cmd acp --skill`. */
+  skillsRoot: string | null;
+  /** The companion policy mod passed to `cmd acp --mod`. */
+  policyMod: string | null;
+  maxTurns: FactoryMaxTurnsConfig;
+  models: FactoryModelsConfig;
+  validation: string[];
+  trustProjectConfig: boolean;
+  localOnly: boolean;
+};
 export type RetroMode = "off" | "findings-only" | "file-issues";
 export const RETRO_MODES: readonly RetroMode[] = [
   "off",
@@ -120,6 +167,33 @@ export const DEFAULT_CONFIG: PatchmillConfig = {
     errorBackoff: { initialSeconds: 30, maxSeconds: 1800 },
   },
   controlPlane: { url: null },
+  factory: {
+    worker: "pi",
+    transport: "acp",
+    cmdBinary: "cmd",
+    skillsRoot: null,
+    policyMod: null,
+    maxTurns: {
+      default: 100,
+      triage: 40,
+      selection: 40,
+      planning: 100,
+      implementation: 100,
+      retro: 40,
+    },
+    models: {
+      default: { model: null, effort: null },
+      triage: { model: null, effort: "low" },
+      selection: { model: null, effort: "low" },
+      planning: { model: null, effort: "high" },
+      implementation: { model: null, effort: "high" },
+      retro: { model: null, effort: "low" },
+      reviewer: { model: null, effort: "high" },
+    },
+    validation: [],
+    trustProjectConfig: false,
+    localOnly: false,
+  },
 };
 export class ConfigError extends Error {}
 
@@ -171,6 +245,34 @@ const schema: { path: string; kind: Kind }[] = [
   { path: "run.errorBackoff.initialSeconds", kind: "number" },
   { path: "run.errorBackoff.maxSeconds", kind: "number" },
   { path: "controlPlane.url", kind: "string|null" },
+  { path: "factory.worker", kind: "string" },
+  { path: "factory.transport", kind: "string" },
+  { path: "factory.cmdBinary", kind: "string" },
+  { path: "factory.skillsRoot", kind: "string|null" },
+  { path: "factory.policyMod", kind: "string|null" },
+  { path: "factory.validation", kind: "string[]" },
+  { path: "factory.trustProjectConfig", kind: "boolean" },
+  { path: "factory.localOnly", kind: "boolean" },
+  { path: "factory.maxTurns.default", kind: "number" },
+  { path: "factory.maxTurns.triage", kind: "number" },
+  { path: "factory.maxTurns.selection", kind: "number" },
+  { path: "factory.maxTurns.planning", kind: "number" },
+  { path: "factory.maxTurns.implementation", kind: "number" },
+  { path: "factory.maxTurns.retro", kind: "number" },
+  { path: "factory.models.default.model", kind: "string|null" },
+  { path: "factory.models.default.effort", kind: "string|null" },
+  { path: "factory.models.triage.model", kind: "string|null" },
+  { path: "factory.models.triage.effort", kind: "string|null" },
+  { path: "factory.models.selection.model", kind: "string|null" },
+  { path: "factory.models.selection.effort", kind: "string|null" },
+  { path: "factory.models.planning.model", kind: "string|null" },
+  { path: "factory.models.planning.effort", kind: "string|null" },
+  { path: "factory.models.implementation.model", kind: "string|null" },
+  { path: "factory.models.implementation.effort", kind: "string|null" },
+  { path: "factory.models.retro.model", kind: "string|null" },
+  { path: "factory.models.retro.effort", kind: "string|null" },
+  { path: "factory.models.reviewer.model", kind: "string|null" },
+  { path: "factory.models.reviewer.effort", kind: "string|null" },
 ];
 
 const MAX_WAIT_SECONDS = Math.floor((2 ** 31 - 1) / 1000);
@@ -297,6 +399,47 @@ function matches(value: unknown, kind: Kind): boolean {
   return typeof value === kind;
 }
 
+function checkFactory(factory: FactoryConfig) {
+  if (factory.worker !== "pi" && factory.worker !== "command-code")
+    throw new ConfigError(
+      'Invalid value for factory.worker: use "pi" or "command-code"',
+    );
+  if (factory.transport !== "acp" && factory.transport !== "print")
+    throw new ConfigError(
+      'Invalid value for factory.transport: use "acp" or "print"',
+    );
+  if (factory.cmdBinary.trim() === "")
+    throw new ConfigError(
+      "Invalid value for factory.cmdBinary: use a non-empty command name or path",
+    );
+  for (const key of ["skillsRoot", "policyMod"] as const) {
+    const value = factory[key];
+    if (value !== null && value.trim() === "")
+      throw new ConfigError(
+        `Invalid value for factory.${key}: use a path, or null to omit it`,
+      );
+  }
+  if (factory.validation.some((command) => command.trim() === ""))
+    throw new ConfigError(
+      "Invalid value for factory.validation: every command must be non-empty",
+    );
+  for (const [phase, turns] of Object.entries(factory.maxTurns)) {
+    if (!Number.isInteger(turns) || turns < 1 || turns > 10000)
+      throw new ConfigError(
+        `Invalid value for factory.maxTurns.${phase}: use a whole number from 1 to 10000`,
+      );
+  }
+  for (const [phase, setting] of Object.entries(factory.models)) {
+    for (const key of ["model", "effort"] as const) {
+      const value = setting[key];
+      if (value !== null && value.trim() === "")
+        throw new ConfigError(
+          `Invalid value for factory.models.${phase}.${key}: use a non-empty string, or null`,
+        );
+    }
+  }
+}
+
 export function parseConfig(raw: unknown): PatchmillConfig {
   if (!isObject(raw)) throw new ConfigError("Config must be an object");
   const config = structuredClone(DEFAULT_CONFIG);
@@ -365,6 +508,7 @@ export function parseConfig(raw: unknown): PatchmillConfig {
   checkRun(config.run);
   checkControlPlane(config);
   checkPi(config.pi);
+  checkFactory(config.factory);
   // Every label key, not only statuses: a status must never share the opt-in
   // label. The key order sets which pair the message names.
   const keys = Object.keys(DEFAULT_CONFIG.labels) as (keyof LabelsConfig)[];

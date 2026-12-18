@@ -101,3 +101,8 @@ export function parseAgentResult(
   const parsed = parseJsonBlock(stdout, validateAgentResult);
   return parsed.ok ? { ok: true, result: parsed.value } : parsed;
 }
+
+/** The validation hint shared by the envelope and the result reminder. */
+export function validationCommandsLine(commands: string[]): string {
+  return `Validation commands: run ${commands.map((command) => `\`${command}\``).join(", ")} before you finish.`;
+}
